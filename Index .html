@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Névoa e Sinos — Protótipo</title>
+<meta name="claude:search" content="Protótipo jogável de RPG narrativo gótico em perspectiva isométrica 2D. O jogador explora um cemitério e uma capela em ruínas e conversa com um monge por diálogos com escolhas. Controles por joystick virtual no celular ou teclado. Visual provisório em tons escuros, estilo visual novel e exploração.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+:root{color-scheme:dark;--bg:#0b0a10;--pn:#16131f;--bd:#5a4a7a;--tx:#e6dfd0;--ac:#c9a85c;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--bg);overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;font-family:Georgia,"Times New Roman",serif;color:var(--tx)}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+#joy{position:fixed;left:calc(22px + env(safe-area-inset-left,0px));bottom:calc(26px + env(safe-area-inset-bottom,0px));width:120px;height:120px;border-radius:50%;background:#ffffff10;border:2px solid #ffffff30}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#c9a85c99}
+#act{position:fixed;right:calc(24px + env(safe-area-inset-right,0px));bottom:calc(44px + env(safe-area-inset-bottom,0px));width:84px;height:84px;border-radius:50%;border:2px solid var(--ac);background:#16131fcc;color:var(--ac);font:17px Georgia,serif;display:none}
+#dlg{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));max-width:640px;margin:auto;background:#16131ff2;border:2px solid var(--bd);border-radius:10px;padding:14px;display:none}
+#nome{display:block;color:var(--ac);margin-bottom:6px;font-size:15px;letter-spacing:1px;font-weight:bold}
+#txt{margin:0 0 8px;font-size:17px;line-height:1.4}
+#ops button{display:block;width:100%;margin-top:6px;padding:11px;background:#2a2238;color:var(--tx);border:1px solid var(--bd);border-radius:8px;font:16px Georgia,serif;text-align:left}
+#hint{position:fixed;top:calc(12px + env(safe-area-inset-top,0px));left:0;right:0;text-align:center;font-size:13px;opacity:.6;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">Arraste o joystick para andar. Aproxime-se do monge.</div>
+<div id="joy"><div id="knob"></div></div>
+<button id="act">Falar</button>
+<div id="dlg"><span id="nome"></span><p id="txt"></p><div id="ops"></div></div>
+<script>
+const $=i=>document.getElementById(i);
+const TW=64,TH=32,HW=32,HH=16;
+
+/* ---------- DADOS ---------- */
+// . grama  , caminho  : piso da capela  # muro  T árvore morta  G lápide  A altar
+const MAPA=[
+"TTTTTTTTTTTTTTTT",
+"T..G..........GT",
+"T..............T",
+"T..##########..T",
+"T..#:::AA:::#..T",
+"T..#::::::::#..T",
+"T..#::::::::#..T",
+"T..#::::::::#..T",
+"T..####,,####..T",
+"T......,,......T",
+"T.G....,,...G..T",
+"T..T...,,......T",
+"T......,,..T...T",
+"TTTTTTTTTTTTTTTT"];
+const H=MAPA.length,W=MAPA[0].length;
+const SOL={'#':1,'T':1,'G':1,'A':1};
+const npc={tx:6,ty:6,nome:"Irmão Anselmo"};
+const p={x:7.5,y:11.5};
+const flags={};
+const DLG={
+inicio:{txt:"Uma alma viva, e tão tarde. A névoa raramente deixa alguém chegar até esta capela. Quem é você, viajante?",op:[["Não me lembro.","memoria"],["Só estou explorando.","explorar"]]},
+memoria:{txt:"Esquecer é uma forma de morrer. Ou talvez de misericórdia. Ainda não sei dizer qual das duas.",op:[["Que lugar é este?","lugar"],["Ir embora.",null]]},
+explorar:{txt:"Quem explora costuma achar o que não procurava. Cuidado com os sinos.",op:[["Que sinos?","sinos"],["Que lugar é este?","lugar"]]},
+lugar:{txt:"Um cemitério. A palavra vem do grego koimētērion: “dormitório”. Os primeiros cristãos diziam que os mortos apenas dormem. Eu já não tenho tanta certeza.",op:[["Por que não?","sinos"],["Ir embora.",null]]},
+sinos:{txt:"Eles tocam toda madrugada, mas a torre não tem badalo. Alguém, ou algo, os faz soar.",op:[["Vou descobrir quem foi.","investigar"],["Prefiro não saber.",null]]},
+investigar:{set:"investigar",txt:"Então procure pistas além dos portões. Mas lembre-se: quem desperta os mortos responde por eles.",op:[]},
+retorno:{txt:()=>flags.investigar?"Ainda aqui? Os sinos não esperam. Vá procurar o que prometeu.":"Voltou. A névoa não perdoa quem hesita, mas também não premia quem tem pressa.",op:[["Fale dos sinos.","sinos"],["Que lugar é este?","lugar"],["Até logo.",null]]}
+};
+
+/* ---------- ESTADO / ENTRADA ---------- */
+const keys={};let dlgOn=false,andando=false,perto=false,t=0;
+addEventListener("keydown",e=>{const k=e.key.toLowerCase();keys[k]=1;if((k=="e"||k=="enter"||k==" ")&&perto&&!dlgOn)abrir()});
+addEventListener("keyup",e=>keys[e.key.toLowerCase()]=0);
+document.addEventListener("touchmove",e=>{if(!e.target.closest("#dlg"))e.preventDefault()},{passive:false});
+const joyEl=$("joy"),knob=$("knob"),joy={x:0,y:0,id:null};
+function joyMove(e){const r=joyEl.getBoundingClientRect();let dx=e.clientX-(r.left+r.width/2),dy=e.clientY-(r.top+r.height/2);const m=Math.hypot(dx,dy),R=45;if(m>R){dx*=R/m;dy*=R/m}joy.x=dx/R;joy.y=dy/R;knob.style.transform="translate("+dx+"px,"+dy+"px)"}
+const joyFim=e=>{if(e.pointerId===joy.id){joy.id=null;joy.x=joy.y=0;knob.style.transform="translate(0,0)"}};
+joyEl.addEventListener("pointerdown",e=>{joy.id=e.pointerId;joyEl.setPointerCapture(e.pointerId);joyMove(e)});
+joyEl.addEventListener("pointermove",e=>{if(e.pointerId===joy.id)joyMove(e)});
+joyEl.addEventListener("pointerup",joyFim);joyEl.addEventListener("pointercancel",joyFim);
+$("act").addEventListener("pointerdown",e=>{e.preventDefault();if(perto&&!dlgOn)abrir()});
+
+/* ---------- COLISÃO / MOVIMENTO ---------- */
+function andavel(x,y){return x>=0&&y>=0&&x<W&&y<H&&!SOL[MAPA[y][x]]&&!(x==npc.tx&&y==npc.ty)}
+function livre(x,y){const r=.22,f=Math.floor;return andavel(f(x-r),f(y-r))&&andavel(f(x+r),f(y-r))&&andavel(f(x-r),f(y+r))&&andavel(f(x+r),f(y+r))}
+function mover(dt){
+ let sx=0,sy=0;
+ if(keys.arrowleft||keys.a)sx--;if(keys.arrowright||keys.d)sx++;
+ if(keys.arrowup||keys.w)sy--;if(keys.arrowdown||keys.s)sy++;
+ sx+=joy.x;sy+=joy.y;
+ let m=Math.hypot(sx,sy);
+ if(m<.15){andando=false;return}
+ if(m>1){sx/=m;sy/=m}
+ andando=true;
+ const v=130*dt,gx=v*(sx/64+sy/32),gy=v*(sy/32-sx/64);
+ if(livre(p.x+gx,p.y))p.x+=gx;
+ if(livre(p.x,p.y+gy))p.y+=gy;
+}
+
+/* ---------- DIÁLOGO ---------- */
+function abrir(){mostrar(flags.falou?"retorno":"inicio");flags.falou=true;$("hint").style.display="none"}
+function fechar(){dlgOn=false;$("dlg").style.display="none"}
+function mostrar(id){
+ const n=DLG[id];dlgOn=true;if(n.set)flags[n.set]=true;
+ $("nome").textContent=npc.nome;$("txt").textContent=typeof n.txt=="function"?n.txt():n.txt;
+ const ops=$("ops");ops.innerHTML="";
+ (n.op.length?n.op:[["Encerrar conversa",null]]).forEach(([tx,pr])=>{
+  const b=document.createElement("button");b.textContent=tx;b.onclick=()=>pr?mostrar(pr):fechar();ops.appendChild(b)});
+ $("dlg").style.display="block";$("act").style.display="none";
+}
+
+/* ---------- RENDER ---------- */
+const cv=$("c"),cx=cv.getContext("2d");let VW,VH,Z,ox,oy;
+function resize(){const d=devicePixelRatio||1;cv.width=innerWidth*d;cv.height=innerHeight*d;Z=Math.max(1.1,Math.min(2.2,Math.min(innerWidth,innerHeight)/340));VW=innerWidth/Z;VH=innerHeight/Z;cx.setTransform(d*Z,0,0,d*Z,0,0)}
+addEventListener("resize",resize);resize();
+const scr=(gx,gy)=>[(gx-gy)*HW+ox,(gx+gy)*HH+oy];
+function losango(x,y,c,dy){dy=dy||0;cx.fillStyle=c;cx.beginPath();cx.moveTo(x,y+dy);cx.lineTo(x+HW,y+HH+dy);cx.lineTo(x,y+TH+dy);cx.lineTo(x-HW,y+HH+dy);cx.closePath();cx.fill()}
+function bloco(x,y,h,top,l,r){
+ cx.fillStyle=l;cx.beginPath();cx.moveTo(x-HW,y+HH);cx.lineTo(x,y+TH);cx.lineTo(x,y+TH-h);cx.lineTo(x-HW,y+HH-h);cx.fill();
+ cx.fillStyle=r;cx.beginPath();cx.moveTo(x+HW,y+HH);cx.lineTo(x,y+TH);cx.lineTo(x,y+TH-h);cx.lineTo(x+HW,y+HH-h);cx.fill();
+ losango(x,y,top,-h);
+}
+function pessoa(x,y,cor,capuz,bob){
+ cx.fillStyle="#0007";cx.beginPath();cx.ellipse(x,y,9,4.5,0,0,7);cx.fill();
+ cx.fillStyle=cor;cx.beginPath();cx.moveTo(x-8,y);cx.lineTo(x-6,y-18+bob);cx.lineTo(x+6,y-18+bob);cx.lineTo(x+8,y);cx.fill();
+ cx.fillStyle=capuz;cx.beginPath();cx.arc(x,y-22+bob,6.5,0,7);cx.fill();
+ cx.fillStyle="#d9c7a6";cx.beginPath();cx.arc(x,y-21+bob,3.5,0,7);cx.fill();
+}
+const objs=[];
+for(let y=0;y<H;y++)for(let x=0;x<W;x++){const c=MAPA[y][x];if(SOL[c])objs.push({d:x+y+1,x,y,c})}
+function objeto(o){
+ const [x,y]=scr(o.x,o.y),cy=y+HH;
+ if(x<-80||x>VW+80||y<-100||y>VH+60)return;
+ if(o.c=="#")bloco(x,y,28,"#4a4958","#3b3a46","#2c2b36");
+ else if(o.c=="A"){bloco(x,y,14,"#6a3f4f","#4a2f3a","#3a2430");
+  const f=.55+.25*Math.sin(t*8+o.x*3);cx.fillStyle="rgba(255,200,110,"+f*.35+")";cx.beginPath();cx.arc(x,y+HH-14,9,0,7);cx.fill();
+  cx.fillStyle="#ffd27a";cx.beginPath();cx.arc(x,y+HH-17,2.5,0,7);cx.fill()}
+ else if(o.c=="T"){cx.strokeStyle="#2a211b";cx.lineWidth=3;cx.lineCap="round";cx.beginPath();
+  cx.moveTo(x,cy+2);cx.lineTo(x,cy-24);cx.moveTo(x,cy-16);cx.lineTo(x-14,cy-36);cx.moveTo(x,cy-22);cx.lineTo(x+12,cy-40);cx.moveTo(x-8,cy-28);cx.lineTo(x-10,cy-48);cx.stroke()}
+ else if(o.c=="G"){cx.fillStyle="#6b6b78";cx.beginPath();cx.moveTo(x-7,cy);cx.lineTo(x-7,cy-14);cx.arc(x,cy-14,7,Math.PI,0);cx.lineTo(x+7,cy);cx.fill();
+  cx.strokeStyle="#3a3a46";cx.lineWidth=1.5;cx.beginPath();cx.moveTo(x,cy-19);cx.lineTo(x,cy-9);cx.moveTo(x-3,cy-16);cx.lineTo(x+3,cy-16);cx.stroke()}
+}
+function desenhar(){
+ ox=VW/2-(p.x-p.y)*HW;oy=VH*.45-(p.x+p.y)*HH;
+ cx.fillStyle="#0b0a10";cx.fillRect(0,0,VW,VH);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+  const [sx,sy]=scr(x,y);if(sx<-HW||sx>VW+HW||sy<-TH||sy>VH)continue;
+  const c=MAPA[y][x],a=(x+y)%2;
+  losango(sx,sy,c==","?(a?"#4a4036":"#443a30"):c==":"?(a?"#3a3646":"#353141"):(a?"#232b27":"#202824"));
+ }
+ const ln=objs.concat([{d:p.x+p.y,e:"p"},{d:npc.tx+npc.ty+1,e:"n"}]).sort((a,b)=>a.d-b.d);
+ for(const o of ln){
+  if(o.e=="p"){const [x,y]=scr(p.x,p.y);pessoa(x,y,"#2e3a5c","#1e2640",andando?Math.sin(t*14)*1.5:0)}
+  else if(o.e=="n"){const [x,y]=scr(npc.tx+.5,npc.ty+.5);pessoa(x,y,"#6b5a3a","#4a3d28",0);
+   if(!flags.falou){cx.fillStyle="#c9a85c";cx.font="bold 16px Georgia";cx.textAlign="center";cx.fillText("!",x,y-36+Math.sin(t*4)*2)}}
+  else objeto(o);
+ }
+ const g=cx.createRadialGradient(VW/2,VH/2,Math.min(VW,VH)*.25,VW/2,VH/2,Math.max(VW,VH)*.7);
+ g.addColorStop(0,"rgba(5,4,10,0)");g.addColorStop(1,"rgba(5,4,10,.8)");
+ cx.fillStyle=g;cx.fillRect(0,0,VW,VH);
+}
+
+/* ---------- LOOP ---------- */
+let last=0,vis=false;
+function frame(ts){
+ const dt=Math.min(.05,(ts-last)/1000||0);last=ts;t+=dt;
+ if(!dlgOn)mover(dt);else andando=false;
+ perto=Math.hypot(p.x-(npc.tx+.5),p.y-(npc.ty+.5))<1.7;
+ const v=perto&&!dlgOn;if(v!==vis){vis=v;$("act").style.display=v?"block":"none"}
+ desenhar();requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
